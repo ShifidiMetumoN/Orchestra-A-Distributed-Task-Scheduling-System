@@ -1,0 +1,195 @@
+# ═══════════════════════════════════════════════════════════════════════════
+# Orchestra — Full Stack Local Development
+# ═══════════════════════════════════════════════════════════════════════════
+# Usage:
+#   docker-compose up -d          # Start all services
+#   docker-compose up -d --scale worker=3   # Scale workers
+#   docker-compose logs -f api    # Follow API logs
+#   docker-compose down -v        # Stop and clean up
+# ═══════════════════════════════════════════════════════════════════════════
+
+services:
+  # ── PostgreSQL Database ─────────────────────────────────────────────────
+  postgres:
+    image: postgres:16-alpine
+    container_name: orchestra-postgres
+    environment:
+      POSTGRES_USER: orchestra
+      POSTGRES_PASSWORD: orchestra
+      POSTGRES_DB: orchestra
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: [ "CMD-SHELL", "pg_isready -U orchestra -d orchestra" ]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+    networks:
+      - orchestra-net
+
+  # ── Redis Queue Broker ──────────────────────────────────────────────────
+  redis:
+    image: redis:7-alpine
+    container_name: orchestra-redis
+    command: redis-server --appendonly yes --maxmemory 256mb --maxmemory-policy allkeys-lru
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: [ "CMD", "redis-cli", "ping" ]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+    networks:
+      - orchestra-net
+
+  # ── Database Migration ─────────────────────────────────────────────────
+  migrator:
+    build: .
+    container_name: orchestra-migrator
+    command: [ "node", "dist/db/migrate.js" ]
+    environment:
+      DATABASE_URL: postgresql://orchestra:orchestra@postgres:5432/orchestra
+      NODE_ENV: production
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+    networks:
+      - orchestra-net
+
+  # ── API Server ─────────────────────────────────────────────────────────
+  api:
+    build: .
+    container_name: orchestra-api
+    command: [ "node", "dist/api/server.js" ]
+    ports:
+      - "3000:3000"
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      DATABASE_URL: postgresql://orchestra:orchestra@postgres:5432/orchestra
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      LOG_LEVEL: info
+      METRICS_ENABLED: "true"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrator:
+        condition: service_completed_successfully
+    healthcheck:
+      test: [ "CMD", "wget", "-qO-", "http://localhost:3000/health" ]
+      interval: 15s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+    restart: unless-stopped
+    networks:
+      - orchestra-net
+
+  # ── Scheduler Service ──────────────────────────────────────────────────
+  scheduler:
+    build: .
+    container_name: orchestra-scheduler
+    command: [ "node", "dist/scheduler/index.js" ]
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgresql://orchestra:orchestra@postgres:5432/orchestra
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      LOG_LEVEL: info
+      WORKER_STALE_THRESHOLD_MS: "60000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrator:
+        condition: service_completed_successfully
+    restart: unless-stopped
+    networks:
+      - orchestra-net
+
+  # ── Worker Node(s) ─────────────────────────────────────────────────────
+  # Scale with: docker-compose up -d --scale worker=3
+  worker:
+    build: .
+    command: [ "node", "dist/workers/index.js" ]
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgresql://orchestra:orchestra@postgres:5432/orchestra
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      LOG_LEVEL: info
+      WORKER_CONCURRENCY: 5
+      WORKER_HEARTBEAT_INTERVAL_MS: "15000"
+      METRICS_ENABLED: "true"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrator:
+        condition: service_completed_successfully
+    restart: unless-stopped
+    deploy:
+      replicas: 2
+    networks:
+      - orchestra-net
+
+  # ── Prometheus Monitoring ──────────────────────────────────────────────
+  prometheus:
+    image: prom/prometheus:v2.51.0
+    container_name: orchestra-prometheus
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./docker/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.retention.time=7d'
+    depends_on:
+      - api
+    restart: unless-stopped
+    networks:
+      - orchestra-net
+
+  # ── Grafana Dashboard ──────────────────────────────────────────────────
+  grafana:
+    image: grafana/grafana:10.4.0
+    container_name: orchestra-grafana
+    ports:
+      - "3001:3000"
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: orchestra
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - ./docker/grafana/provisioning:/etc/grafana/provisioning:ro
+      - grafana-data:/var/lib/grafana
+    depends_on:
+      - prometheus
+    restart: unless-stopped
+    networks:
+      - orchestra-net
+
+# ── Volumes ───────────────────────────────────────────────────────────────
+volumes:
+  pgdata:
+  redis-data:
+  prometheus-data:
+  grafana-data:
+
+    # ── Network ──────────────────────────────────────────────────────────────
+networks:
+  orchestra-net:
+    driver: bridge
