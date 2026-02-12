@@ -4,6 +4,51 @@ Orchestra follows a distributed microservices-like architecture designed for rel
 
 ## High-Level Design
 
+```mermaid
+graph TB
+    subgraph "Client Layer"
+        CLI["CLI / HTTP Client"]
+    end
+
+    subgraph "API Gateway"
+        API["API Server<br/>(Express + Node.js)"]
+    end
+
+    subgraph "Queue Broker"
+        REDIS[("Redis")]
+        BQ["BullMQ"]
+    end
+
+    subgraph "Orchestration"
+        SCHED["Scheduler Service"]
+    end
+
+    subgraph "Worker Pool"
+        W1["Worker Node 1"]
+        W2["Worker Node 2"]
+    end
+
+    subgraph "Data Layer"
+        PG[("PostgreSQL")]
+    end
+
+    subgraph "Observability"
+        PROM["Prometheus"]
+        GRAF["Grafana"]
+    end
+
+    CLI --> API
+    API --> PG
+    API --> BQ
+    SCHED --> BQ
+    BQ --> REDIS
+    BQ --> W1 & W2
+    W1 & W2 --> PG
+    W1 & W2 --> PROM
+    API --> PROM
+    PROM --> GRAF
+```
+
 ### 1. API Server (Producer)
 - **Role**: Accepts job submissions, queries status, and manages metadata.
 - **Tech**: Node.js, Express, Zod.
