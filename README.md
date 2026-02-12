@@ -3,102 +3,118 @@
 ![CI](https://github.com/organization/orchestra/workflows/CI/badge.svg)
 ![License](https://img.shields.io/badge/license-MIT-blue.svg)
 ![TypeScript](https://img.shields.io/badge/typescript-v5.0-blue.svg)
+![Docker](https://img.shields.io/badge/docker-v24-blue.svg)
 
 > **"Mini Kubernetes for Background Jobs"**
 
 Orchestra is a production-grade distributed task scheduling system built with Node.js, TypeScript, Redis, and PostgreSQL. It features a robust API, horizontal scaling, cron support, exponential backoff retries, and full observability with Prometheus and Grafana.
 
-## Key Features
-
-- **Distributed Architecture**: Decoupled API, Scheduler, and Worker nodes.
-- **Reliable Queuing**: Powered by Redis + BullMQ for high throughput and durability.
-- **Smart Retries**: Automatic exponential backoff for failed jobs.
-- **Cron Scheduling**: Recurring job support with standard cron syntax.
-- **Observability**: Built-in Prometheus metrics and Grafana dashboards.
-- **Type Safety**: End-to-end TypeScript with Zod validation.
-- **Scalability**: Add more worker nodes horizontally as load increases.
+---
 
 ## 🏗 Architecture
 
-The system consists of three main components:
+The system is designed as a set of decoupled microservices:
 
-1. **API Server**: REST API for job submission and management.
-2. **Scheduler**: Manages recurring jobs and system health.
-3. **Worker Pool**: Executes jobs (supports multiple concurrent workers).
+```mermaid
+graph LR
+    Client[Client / CLI] --> API[API Server]
+    API --> DB[(Postgres)]
+    API --> Queue[(Redis Queue)]
+    Scheduler[Scheduler Service] --> Queue
+    Queue --> Worker1[Worker Node 1]
+    Queue --> Worker2[Worker Node 2]
+    Worker1 --> DB
+    Worker2 --> DB
+```
 
-Data is persisted in **PostgreSQL** (metadata) and **Redis** (queues).
+### Key Components
+1. **API Server**: REST Interface for job management.
+2. **Scheduler**: Handles cron jobs and system maintenance.
+3. **Worker Pool**: Scalable fleet of workers executing jobs.
+4. **Redis**: High-performance job queue broker.
+5. **PostgreSQL**: Persistent storage for job history.
 
-## 🛠 Quick Start (Local Development)
+📚 **[Read the Full Architecture Guide](docs/ARCHITECTURE.md)**
 
-### Prerequisites
+---
 
-- Docker & Docker Compose
-- Node.js 20+ (for local development outside Docker)
+## � Quick Start (Docker)
 
-### Run Full Stack
+The easiest way to run Orchestra is with Docker Compose.
 
-Start the entire system (API, Workers, Postgres, Redis, Monitoring) with a single command:
-
+### 1. Start Services
 ```bash
 docker-compose up -d
 ```
+This spins up **API**, **Workers** (x2), **Scheduler**, **Postgres**, **Redis**, **Prometheus**, and **Grafana**.
 
-| Service | URL | Description |
-|---------|-----|-------------|
-| **API** | http://localhost:3000 | REST API |
+### 2. Verify Installation
+```bash
+# Check if services are running
+docker-compose ps
 
-## Observability
+# Run the system smoke test
+npm run test:smoke
+```
 
-- **Prometheus**: [http://localhost:9090](http://localhost:9090)
-- **Grafana**: [http://localhost:3001](http://localhost:3001) (Credentials: `admin`/`orchestra`)
+### 3. Access Interfaces
+| Service | URL | Credentials |
+|:---|:---|:---|
+| **API** | http://localhost:3000 | - |
+| **Grafana** | http://localhost:3001 | `admin` / `orchestra` |
+| **Prometheus** | http://localhost:9090 | - |
 
-👉 **[Read the Step-by-Step Grafana Guide](docs/GRAFANA_GUIDE.md)** for instructions on setting up your first dashboard.
+---
 
-### API Usage Example
+## 🧪 Testing
 
-Submit a new job:
+We use **Vitest** for unit testing and a custom script for end-to-end verification.
 
 ```bash
-curl -X POST http://localhost:3000/api/v1/jobs \
-  -H "Content-Type: application/json" \
-  -d '{
-    "name": "send-email",
-    "type": "email",
-    "payload": { "to": "user@example.com" },
-    "priority": "high"
-  }'
-```
-
-Health check:
-
-```bash
-curl http://localhost:3000/health
-```
-
-## Project Structure
-
-```
-src/
-├── api/          # Express API server (Controllers, Routes, Middleware)
-├── core/         # Shared types, config, logger, utils
-├── db/           # Database pool, migrations, repositories
-├── metrics/      # Prometheus metrics configuration
-├── queue/        # BullMQ producer/consumer logic
-├── scheduler/    # Cron scheduler service
-└── workers/      # Worker process and job handlers
-    └── handlers/ # Job implementation logic
-```
-
-## 🧪 Running Tests
-
-```bash
-# Run unit tests
+# Run Unit Tests
 npm test
 
-# Run with coverage
+# Run with Coverage Report
 npm run test:coverage
+
+# Run End-to-End Smoke Test
+npm run test:smoke
 ```
+
+---
+
+## 🔄 CI/CD Pipeline
+
+The project includes a GitHub Actions workflow (`.github/workflows/ci.yml`) that runs on every push:
+
+1. **Linting**: ESLint check for code quality.
+2. **Type Checking**: `tsc --noEmit` to ensure type safety.
+3. **Testing**: Runs unit tests.
+4. **Build**: Compiles TypeScript to JavaScript.
+5. **Docker Build**: Verifies the Dockerfile builds successfully.
+
+---
+
+## 📚 Documentation
+
+- **[API Reference](docs/API.md)**: Full endpoint documentation.
+- **[Architecture & Design](docs/ARCHITECTURE.md)**: Deep dive into system design.
+- **[Design Trade-offs](docs/TRADEOFFS.md)**: Why we chose Redis vs Postgres, UUIDs, etc.
+- **[Grafana Guide](docs/GRAFANA_GUIDE.md)**: How to monitor the system.
+
+---
+
+## ⚖️ Scalability & Trade-offs
+
+Orchestra is designed to scale horizontally.
+- **To scale workers**: `docker-compose up -d --scale worker=5`
+- **Bottlenecks**: PostgreSQL connection limit (mitigated by pooling) and Redis throughput.
+- **Consistency**: We favor **Availability** and **Partition Tolerance** (AP) for the queue, but partial **Consistency** (CP) for job metadata in Postgres.
+
+👉 **[Read the full Trade-offs Discussion](docs/TRADEOFFS.md)**
+
+---
 
 ## 📜 License
 
-MIT License © 2024 Orchestra Team
+MIT License © 2026 Orchestra Team
